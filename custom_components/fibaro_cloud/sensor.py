@@ -11,7 +11,10 @@ from .selection import selected_device_ids
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
     selected = set(selected_device_ids(coordinator.data, entry.options))
-    async_add_entities([FibaroDeviceCount(coordinator, entry)])
+    async_add_entities([
+        FibaroDeviceCount(coordinator, entry),
+        FibaroUpdateMethod(coordinator, entry),
+    ])
     known = set()
 
     @callback
@@ -30,6 +33,26 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     discover()
     entry.async_on_unload(coordinator.async_add_listener(discover))
+
+
+class FibaroUpdateMethod(CoordinatorEntity, SensorEntity):
+    """Report the hub's active update method without making additional requests."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "update_method"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["live", "fallback_polling"]
+
+    def __init__(self, coordinator, entry):
+        super().__init__(coordinator)
+        serial = entry.data[HUB_SERIAL]
+        self._attr_unique_id = f"{serial}_update_method"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    def native_value(self):
+        return self.coordinator.active_update_method
 
 
 class FibaroDeviceCount(CoordinatorEntity, SensorEntity):

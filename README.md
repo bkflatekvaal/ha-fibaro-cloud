@@ -51,7 +51,7 @@ Switch and thermostat control have been confirmed on HC3 Lite. Light and cover c
 
 ## State updates
 
-Changes in Yubii or at the hub can now appear in Home Assistant within seconds. If live updates stop, the integration checks for changes about once a minute. No extra setup is needed.
+Changes in Yubii or at the hub can now appear in Home Assistant within seconds. If live updates stop, the integration checks for changes about once a minute. Check **Update method** under the hub's **Diagnostics** to see which method is active.
 
 ## Help and further reading
 

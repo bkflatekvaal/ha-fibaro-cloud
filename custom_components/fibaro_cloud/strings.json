@@ -48,6 +48,13 @@
   },
   "entity": {
     "sensor": {
+      "update_method": {
+        "name": "Update method",
+        "state": {
+          "live": "Live updates",
+          "fallback_polling": "Fallback polling"
+        }
+      },
       "device_count": {
         "name": "Supported main devices"
       },

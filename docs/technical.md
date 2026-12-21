@@ -26,6 +26,8 @@ Each hub starts with a full snapshot. One background task copies the authenticat
 
 Reads have a 45-second socket timeout and start at most once per second during normal listening. A full snapshot every 15 minutes reconciles missed changes. Invalid or reset cursors, rejected requests and transport errors leave the normal 60-second polling schedule in charge. Listener retries back off from one to 15 minutes. Only regular snapshots and commands handle authentication. Unloading cancels the listener and discards any outstanding executor result. An already running HTTP request can finish in its worker.
 
+The hub diagnostic sensor **Update method** exposes the states `live` and `fallback_polling` for automations. It follows the active schedule, starting on fallback polling until the listener establishes a cursor. Confirmation snapshots and routine resyncs do not change the mode. If a snapshot fails, the sensor becomes unavailable until the coordinator recovers.
+
 Successful commands still trigger an immediate snapshot and another approximately two seconds later. If an overlapping read contains changes, a fresh snapshot resolves ordering. Ordinary requests have a 30-second timeout.
 
 The device-count sensor counts supported main devices, including unselected ones. Its `selected_devices` attribute counts selected main-device IDs and `fibaro_api_objects` counts raw API objects. These totals may differ. Invalid battery readings such as `255` are unknown. Existing registry migrations retain entity IDs where possible and consolidate duplicate battery entities.

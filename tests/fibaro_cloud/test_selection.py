@@ -79,14 +79,14 @@ async def test_options_reload_removes_devices_and_adds_new_readings(hass):
         def ids():
             return {e.unique_id for e in er.async_entries_for_config_entry(registry, config.entry_id)}
         assert config.options == {"selected_devices": ["1", "2"]}
-        assert ids() == {"TEST_device_count", "TEST_1_value", "TEST_1_batteryLevel", "TEST_2_power"}
+        assert ids() == {"TEST_device_count", "TEST_update_method", "TEST_1_value", "TEST_1_batteryLevel", "TEST_2_power"}
         # Saving the device selection finishes immediately and reloads the integration.
         result = await hass.config_entries.options.async_init(config.entry_id)
         assert result['step_id'] == 'devices'
         result = await hass.config_entries.options.async_configure(result['flow_id'], {"selected_devices": ["1"]})
         assert result['type'] == 'create_entry'
         await hass.async_block_till_done()
-        assert ids() == {"TEST_device_count", "TEST_1_value", "TEST_1_batteryLevel"}
+        assert ids() == {"TEST_device_count", "TEST_update_method", "TEST_1_value", "TEST_1_batteryLevel"}
         devices = dr.async_entries_for_config_entry(dr.async_get(hass), config.entry_id)
         assert len(devices) == 2
         # New readings of a selected physical device are included automatically.
@@ -94,7 +94,7 @@ async def test_options_reload_removes_devices_and_adds_new_readings(hass):
         changed['devices'][1]['readings']['power'] = {'kind': 'power', 'value': 10, 'unit': None}
         config.runtime_data.async_set_updated_data(changed)
         await hass.async_block_till_done()
-        assert ids() == {"TEST_device_count", "TEST_1_value", "TEST_1_batteryLevel", "TEST_1_power"}
+        assert ids() == {"TEST_device_count", "TEST_update_method", "TEST_1_value", "TEST_1_batteryLevel", "TEST_1_power"}
         # Missing readings stay registered, and unselected devices stay excluded.
         config.runtime_data.async_set_updated_data(snapshot())
         await hass.async_block_till_done()
@@ -104,6 +104,6 @@ async def test_options_reload_removes_devices_and_adds_new_readings(hass):
         result = await hass.config_entries.options.async_init(config.entry_id)
         await hass.config_entries.options.async_configure(result['flow_id'], {"selected_devices": []})
         await hass.async_block_till_done()
-        assert ids() == {'TEST_device_count'}
+        assert ids() == {'TEST_device_count', 'TEST_update_method'}
         assert len(dr.async_entries_for_config_entry(dr.async_get(hass), config.entry_id)) == 1
         assert await hass.config_entries.async_unload(config.entry_id)

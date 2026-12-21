@@ -151,8 +151,8 @@ async def test_sensors_discover_update_and_remove(hass):
     coordinator.async_set_updated_data(SNAPSHOT | {"devices": project_devices([device])})
     added = []
     await setup_sensors(hass, config, added.extend)
-    assert len(added) == 2
-    sensor = added[1]
+    assert len(added) == 3
+    sensor = next(e for e in added if e.unique_id == "TEST_1_value")
     assert sensor.native_value == 20.5
     assert sensor.native_unit_of_measurement == "°C"
     assert sensor.unique_id == "TEST_1_value"
@@ -167,7 +167,7 @@ async def test_sensors_discover_update_and_remove(hass):
     assert sensor.native_value is None
     device["id"] = 2
     coordinator.async_set_updated_data(SNAPSHOT | {"devices": project_devices([device])})
-    assert len(added) == 2  # A new, unselected physical device is not imported.
+    assert len(added) == 3  # A new, unselected physical device is not imported.
     await config._async_process_on_unload(hass)
     assert not coordinator._listeners
     await coordinator.async_shutdown()
@@ -218,7 +218,7 @@ async def test_manifest_and_platform_imports(hass):
     loader.async_setup(hass)
     integration = await loader.async_get_integration(hass, "fibaro_cloud")
     assert integration.domain == "fibaro_cloud"
-    assert integration.version == "0.2.0"
+    assert integration.version == "0.2.1"
     assert integration.config_flow
     assert not integration.requirements
     assert await integration.async_get_platform("sensor")
@@ -244,13 +244,18 @@ async def test_full_platform_setup_unload_reload(hass):
         assert await async_setup_component(hass, "fibaro_cloud", {})
         await hass.async_block_till_done()
         assert config.state is ConfigEntryState.LOADED
+        from homeassistant.helpers import entity_registry as er
+        registry = er.async_get(hass)
+        entity_id = registry.async_get_entity_id("sensor", "fibaro_cloud", "TEST_update_method")
+        assert registry.async_get(entity_id).device_id == config.runtime_data.hub_device_id
+        assert hass.states.get(entity_id).state == "fallback_polling"
         states = hass.states.async_all("sensor")
-        assert {s.state for s in states} == {"1", "20.5"}
+        assert {s.state for s in states} == {"1", "20.5", "fallback_polling"}
         coordinator = config.runtime_data
         assert await hass.config_entries.async_unload(config.entry_id)
         await hass.async_block_till_done()
         assert not coordinator._listeners
         assert await hass.config_entries.async_setup(config.entry_id)
         await hass.async_block_till_done()
-        assert {s.state for s in hass.states.async_all("sensor")} == {"1", "20.5"}
+        assert {s.state for s in hass.states.async_all("sensor")} == {"1", "20.5", "fallback_polling"}
         assert await hass.config_entries.async_unload(config.entry_id)

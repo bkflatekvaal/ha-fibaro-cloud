@@ -10,6 +10,7 @@ from custom_components.fibaro_cloud.cloud import AuthenticationError, CloudClien
 from custom_components.fibaro_cloud.coordinator import FibaroCoordinator, POLL, RESYNC
 from custom_components.fibaro_cloud.runtime import CloudConnection
 from custom_components.fibaro_cloud.states import merge_states, read_batch
+from custom_components.fibaro_cloud.sensor import FibaroUpdateMethod
 from test_controls import raw_devices, snapshot
 from test_ha import CONFIG, entry, hass
 
@@ -86,7 +87,9 @@ async def test_listener_fallback_recovery_and_unload(hass, monkeypatch, caplog):
     connection.state_reader.return_value = reader
     coordinator = FibaroCoordinator(hass, entry(), connection)
     await coordinator.async_config_entry_first_refresh()
-    remove = coordinator.async_add_listener(Mock())
+    sensor = FibaroUpdateMethod(coordinator, coordinator.entry)
+    modes = []
+    remove = coordinator.async_add_listener(lambda: modes.append(sensor.native_value))
     delays = asyncio.Queue()
     resume = asyncio.Event()
 
@@ -103,14 +106,23 @@ async def test_listener_fallback_recovery_and_unload(hass, monkeypatch, caplog):
     try:
         assert await asyncio.wait_for(delays.get(), 3) == 60
         assert coordinator.update_interval == POLL and coordinator.last_update_success
+        assert modes == ["live", "fallback_polling"]
         assert connection.snapshot.call_count == 3
         assert "private" not in caplog.text
         resume.set()
         assert 0 <= await asyncio.wait_for(delays.get(), 3) <= 1
         assert coordinator.update_interval == RESYNC
         assert coordinator.data["devices"][12]["properties"]["value"] is True
-        assert [c.args[0] for c in reader.call_args_list] == [0, 7, 0, 9]
         assert connection.snapshot.call_count == 4
+        assert modes[-1] == "live"
+        connection.snapshot.side_effect = ProbeError("offline")
+        await coordinator.async_refresh()
+        assert not sensor.available
+        connection.snapshot.side_effect = snapshot
+        await coordinator.async_refresh()
+        assert sensor.available and modes[-1] == "fallback_polling"
+        assert [c.args[0] for c in reader.call_args_list] == [0, 7, 0, 9]
+        assert connection.snapshot.call_count == 6
     finally:
         remove()
         await coordinator.async_shutdown()

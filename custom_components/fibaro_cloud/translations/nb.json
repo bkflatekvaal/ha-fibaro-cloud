@@ -48,6 +48,13 @@
   },
   "entity": {
     "sensor": {
+      "update_method": {
+        "name": "Oppdateringsmetode",
+        "state": {
+          "live": "Løpende oppdateringer",
+          "fallback_polling": "Reservepolling"
+        }
+      },
       "device_count": {
         "name": "Støttede hovedenheter"
       },

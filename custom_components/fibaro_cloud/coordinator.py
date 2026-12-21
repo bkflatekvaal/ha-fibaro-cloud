@@ -26,6 +26,11 @@ class FibaroCoordinator(DataUpdateCoordinator):
         self._listener_task = None
         self._snapshot_version = 0
 
+    @property
+    def active_update_method(self):
+        """The active schedule, independent of individual command snapshots."""
+        return "live" if self.update_interval == RESYNC else "fallback_polling"
+
     def start_listener(self):
         """One config entry per hub serial, one task per entry."""
         if self._listener_task is None:
@@ -48,7 +53,7 @@ class FibaroCoordinator(DataUpdateCoordinator):
                 self.update_interval = RESYNC
                 await self.async_refresh()
                 stalled = 0
-                while self.last_update_success:
+                while self.last_update_success and self.update_interval == RESYNC:
                     start = self.hass.loop.time()
                     new = await self._receive(reader, last)
                     elapsed = self.hass.loop.time() - start
