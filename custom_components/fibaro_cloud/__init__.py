@@ -28,6 +28,7 @@ async def async_setup_entry(hass, entry):
         async_sync_device_names(hass, entry, coordinator.data)
 
     entry.async_on_unload(coordinator.async_add_listener(sync_names))
+    coordinator.start_listener()
     return True
 
 

@@ -111,6 +111,16 @@ async def test_actual_ha_services_control_and_confirm_reported_state(hass):
         assert connection.action.call_count == calls + 1
         assert hass.states.get(switch).state == 'on'
         coordinator = config.runtime_data
+        # A cloud-originated event updates the same HA switch, without a command.
+        snapshots = connection.snapshot.call_count
+        await coordinator._receive(lambda _: {"last": 2, "events": [{
+            "type": "DevicePropertyUpdatedEvent",
+            "data": {"id": 12, "property": "value", "newValue": False},
+        }]}, 1)
+        assert entity("switch", 12) == switch
+        assert hass.states.get(switch).state == "off"
+        assert connection.action.call_count == calls + 1
+        assert connection.snapshot.call_count == snapshots
         assert await hass.config_entries.async_unload(config.entry_id)
         assert coordinator._cancel_confirmation is None
         assert not coordinator._listeners

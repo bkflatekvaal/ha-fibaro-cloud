@@ -126,6 +126,12 @@ class CloudClient:
             raise ProbeError("Endpoint is outside the read-only allowlist.")
         return self._proxy(serial, path, basic_token=basic_token)
 
+    def refresh_states(self, serial, last, *, basic_token):
+        """Read a single bounded cursor, never a caller-provided path."""
+        if type(last) is not int or not 0 <= last < 2**63:
+            raise ProbeError("Invalid refresh cursor.")
+        return self._proxy(serial, f"/api/refreshStates?last={last}", basic_token=basic_token)
+
     def call_action(self, serial, device_id, action, args, *, basic_token=None):
         """Send exactly one device action. Never retry an ambiguous write."""
         if type(device_id) is not int or device_id <= 0 or action not in ACTIONS:

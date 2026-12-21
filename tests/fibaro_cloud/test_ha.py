@@ -218,7 +218,7 @@ async def test_manifest_and_platform_imports(hass):
     loader.async_setup(hass)
     integration = await loader.async_get_integration(hass, "fibaro_cloud")
     assert integration.domain == "fibaro_cloud"
-    assert integration.version == "0.1.0"
+    assert integration.version == "0.2.0"
     assert integration.config_flow
     assert not integration.requirements
     assert await integration.async_get_platform("sensor")

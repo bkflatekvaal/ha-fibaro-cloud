@@ -29,7 +29,7 @@ old pending status into a new checklist.
   this domain was found in the checked core `master` or `dev` branches; recheck
   when submitting. The project was not in the `hacs/default` integration list.
 - Manifest has the required fields and sorted keys, a hub category, maintainer,
-  cloud-polling classification and version `0.1.0`.
+  cloud-polling classification and version `0.2.0`.
 - `hacs.json` has the same display name and now declares minimum HA `2026.11.0`,
   matching the tested API baseline and README. No country restriction is claimed.
 - English translation is supplied; README covers setup, device selection,
@@ -48,9 +48,9 @@ old pending status into a new checklist.
 
 1. Wait for Tests, hassfest and Marketplace/HACS to pass on the exact commit
    intended for release. Save the successful job links.
-2. Publish a **full GitHub release**, not only a tag, from that commit. No release
-   existed during this audit. Use tag `0.1.0` to match the manifest; prepared notes
-   are in [release-notes/0.1.0.md](release-notes/0.1.0.md).
+2. Publish a **full GitHub release** from the validated commit. Use a tag
+   matching the manifest version with a leading `v` and the corresponding
+   [release notes](release-notes/).
 3. Verify that the published release actually contains the integration,
    translations and four brand PNGs, and carries the minimum HA version. A real
    Marketplace UI install has not been exercised; do not claim otherwise.

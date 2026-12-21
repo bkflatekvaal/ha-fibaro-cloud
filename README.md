@@ -47,17 +47,11 @@ Depending on what your hub reports:
 - Binary sensors, including motion, door/window and leak detection.
 - Switches, lights, thermostats and covers.
 
-Switch and thermostat control have been confirmed on HC3 Lite. Lights and covers have only been tested with simulated devices. Not every device or function is supported.
+Switch and thermostat control have been confirmed on HC3 Lite. Light and cover commands from Home Assistant have only been tested with simulated devices. Not every device or function is supported.
 
-## Everyday use and troubleshooting
+## State updates
 
-- Device states update about once a minute. Cloud delays can affect how quickly changes appear.
-- Expired sessions are renewed automatically using your saved login details. If Home Assistant asks you to sign in again, check both your cloud and local hub credentials and follow the reauthentication prompt.
-- If a command fails, check the device's actual state before trying again. Commands are never resent automatically.
-- For connection problems, check internet access and confirm you can access the hub in Fibaro / Yubii. Cloud service changes can also interrupt access.
-- Additional verification such as MFA or CAPTCHA may require action in the vendor's interface and is not automated by this integration.
-
-Protect your Home Assistant configuration and backups: they contain your saved login details.
+Changes in Yubii or at the hub can now appear in Home Assistant within seconds. If live updates stop, the integration checks for changes about once a minute. No extra setup is needed.
 
 ## Help and further reading
 
@@ -65,4 +59,4 @@ Report problems through [GitHub Issues](https://github.com/bkflatekvaal/ha-fibar
 
 This is a personal hobby project with limited time for maintenance and issue follow-up. Contributions are welcome, but quick responses or fixes cannot be promised. Use it at your own risk.
 
-For implementation details, see [authentication, diagnostics and limitations](docs/technical.md). For tests and development, see [CONTRIBUTING.md](CONTRIBUTING.md).
+[Troubleshooting](docs/troubleshooting.md) | [Release notes](https://github.com/bkflatekvaal/ha-fibaro-cloud/releases) | [Technical details](docs/technical.md) | [Contributing](CONTRIBUTING.md)

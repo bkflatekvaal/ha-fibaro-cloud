@@ -12,7 +12,7 @@ Home Assistant stores both credential pairs and the selected hub serial in the c
 
 ## Renewal, concurrency and errors
 
-An executor-side lock serializes polling, session checks, login and commands for each connection. Every operation checks the session first. An expired session triggers login using stored credentials. If a hub read fails authentication after that check, the snapshot can be read once more, with at most one fresh login per operation. This covers expiry between the session check and the read. HTTP 401/403 from the proxy cannot reliably distinguish cloud expiry from rejected hub credentials; a persistent failure after the bounded login attempt falls back to manual reauth.
+An executor-side lock serializes snapshots, session checks, login and commands for each connection. Snapshots and commands check the session first. An expired session triggers login using stored credentials. If a hub read fails authentication after that check, the snapshot can be read once more, with at most one fresh login per operation. This covers expiry between the session check and the read. HTTP 401/403 from the proxy cannot reliably distinguish cloud expiry from rejected hub credentials; a persistent failure after the bounded login attempt falls back to manual reauth.
 
 Rejected authentication is latched for the connection so queued jobs cannot repeatedly submit credentials. Reload or successful manual reauth creates a new connection. Temporary login failures impose a 60-second cooldown. Network/TLS failures, HTTP 429/5xx and malformed responses remain connection errors rather than invalid credentials. Known login redirects and missing sessions are treated as authentication failures; arbitrary HTML is not assumed to be a login page.
 
@@ -22,7 +22,11 @@ The coordinator maps authentication errors to HA reauth and temporary errors to 
 
 ## Polling and entities
 
-Polling runs every 60 seconds. Each snapshot reads hub information and the full device list even if few devices are selected. There is no push subscription or configurable polling interval. Requests have a 30-second timeout each. Successful commands trigger an immediate refresh and another approximately two seconds later; states are hub-confirmed rather than optimistic.
+Each hub starts with a full snapshot. One background task copies the authenticated session into a separate client and reads only `/api/refreshStates?last=<integer>` through the same HTTPS proxy. The long read holds no command lock. A new cursor is followed by a snapshot to cover changes during startup or reconnection. The listener merges known properties from property events and consolidated changes, with changes taking precedence. It never uses action events as proof of state.
+
+Reads have a 45-second socket timeout and start at most once per second during normal listening. A full snapshot every 15 minutes reconciles missed changes. Invalid or reset cursors, rejected requests and transport errors leave the normal 60-second polling schedule in charge. Listener retries back off from one to 15 minutes. Only regular snapshots and commands handle authentication. Unloading cancels the listener and discards any outstanding executor result. An already running HTTP request can finish in its worker.
+
+Successful commands still trigger an immediate snapshot and another approximately two seconds later. If an overlapping read contains changes, a fresh snapshot resolves ordering. Ordinary requests have a 30-second timeout.
 
 The device-count sensor counts supported main devices, including unselected ones. Its `selected_devices` attribute counts selected main-device IDs and `fibaro_api_objects` counts raw API objects. These totals may differ. Invalid battery readings such as `255` are unknown. Existing registry migrations retain entity IDs where possible and consolidate duplicate battery entities.
 
