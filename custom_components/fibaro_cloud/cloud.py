@@ -18,6 +18,10 @@ ALLOWED_HOSTS = {"home.fibaro.com", "id.cloud.fibaro.com", "id.yubii.cloud", "re
 class ProbeError(Exception):
     """Safe error message, containing no request URLs or credentials."""
 
+    def __init__(self, message: str = "", *, reason: str = "protocol"):
+        super().__init__(message)
+        self.reason = reason
+
 
 class AuthenticationError(ProbeError):
     """Credentials rejected or cloud session expired."""
@@ -73,9 +77,9 @@ class CloudClient:
             exc.close()
             if status in (401, 403):
                 raise AuthenticationError(f"Access rejected (HTTP {status}).") from None
-            raise ProbeError(f"Server returned HTTP {status}.") from None
+            raise ProbeError(f"Server returned HTTP {status}.", reason="http_error") from None
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
-            raise ProbeError("Network/TLS connection failed or timed out.") from None
+            raise ProbeError("Network/TLS connection failed or timed out.", reason="transport") from None
         if not expect_json:
             return None
         if allow_empty and not payload.strip():
@@ -83,7 +87,7 @@ class CloudClient:
         try:
             return json.loads(payload)
         except (ValueError, UnicodeError):
-            raise ProbeError("Expected JSON; received a login page or other response.") from None
+            raise ProbeError("Expected JSON; received a login page or other response.", reason="invalid_json") from None
 
     def login(self, username: str, password: str):
         # Start a clean authorization flow; never persist cookies or tempKey.

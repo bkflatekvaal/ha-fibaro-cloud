@@ -47,3 +47,14 @@ Transport errors are sanitized and the client does not log credentials or payloa
 - Python compilation, the isolated HA configuration check and Git whitespace checks passed. On this Windows machine, pytest required a fresh `--basetemp` directory because its default temporary directory was inaccessible.
 - A targeted credential/token-pattern and Python literal scan checked 41 working-tree files and 38 historical Git blobs without findings. This is a limited check, not a guarantee that arbitrary future files are safe to publish.
 - No production credentials, live hub commands, deployment or GitHub push were used. Without the original failure logs or a live expiry reproduction, the precise cause of the user's reauth prompt remains unconfirmed.
+
+## Listener diagnostics (0.2.2b0)
+
+For a seven-day observation, keep the **Update method** history for each hub and download integration diagnostics before any reload or restart and at the end. Counters start over at each `monitoring_started_at` (UTC). Use differences within one session or the final total per complete session. Adding every Recorder row would count the same transitions many times.
+
+- `listener_fallback_count` counts direct transitions from live to fallback polling. `fallback_reasons` breaks them down by cause. Startup, retries while already polling and recovery through unavailable are excluded. `last_fallback_reason` and `last_fallback_at` survive recovery. `last_live_connected_at` records entry into live mode after a successful snapshot.
+- `cursor_stalled` means three consecutive unchanged cursors in under one second **each**. This alone cannot establish whether the hub was idle or the stream was stuck. `grouped_battery`, `metadata_changed` and `inventory_changed` identify changes that require a fresh snapshot. `transport` includes network errors and timeouts. `listener_auth` refers to the optional listener. The three dedicated cause counters are subsets of the direct total.
+- `snapshot_failure_count` counts failed full refresh attempts, including repeated failures during an outage. `last_snapshot_failure_reason` is independent of the last direct fallback. `last_retry_delay_seconds` retains the delay selected at the last listener interruption.
+- The diagnostics download includes all listener interruptions by reason (including unsuccessful connection attempts), the current retry sleep, full refresh attempts and completed follow-up reads including fast unchanged responses. Those rapidly changing values stay off the sensor. Debug messages use fixed categories and retry delays only.
+
+Compare direct transition counts with Recorder for the same hub and session. Use Recorder for time spent in each mode. Neither the counters nor live status measure end-to-end delivery latency.

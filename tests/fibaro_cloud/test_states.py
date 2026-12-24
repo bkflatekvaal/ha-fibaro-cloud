@@ -115,12 +115,21 @@ async def test_listener_fallback_recovery_and_unload(hass, monkeypatch, caplog):
         assert coordinator.data["devices"][12]["properties"]["value"] is True
         assert connection.snapshot.call_count == 4
         assert modes[-1] == "live"
-        connection.snapshot.side_effect = ProbeError("offline")
+        attrs = sensor.extra_state_attributes
+        assert attrs["fallback_reasons"] == {"listener_auth": 1}
+        assert attrs["last_fallback_at"] and attrs["last_live_connected_at"]
+        assert attrs["last_retry_delay_seconds"] == 60
+        assert "private" not in str(coordinator.listener_stats.export())
+        connection.snapshot.side_effect = ProbeError("offline", reason="transport")
         await coordinator.async_refresh()
         assert not sensor.available
         connection.snapshot.side_effect = snapshot
         await coordinator.async_refresh()
         assert sensor.available and modes[-1] == "fallback_polling"
+        attrs = sensor.extra_state_attributes
+        assert attrs["listener_fallback_count"] == 1
+        assert attrs["snapshot_failure_count"] == 1
+        assert attrs["last_snapshot_failure_reason"] == "transport"
         assert [c.args[0] for c in reader.call_args_list] == [0, 7, 0, 9]
         assert connection.snapshot.call_count == 6
     finally:
@@ -175,6 +184,12 @@ async def test_stalled_reads_return_to_polling(hass, monkeypatch):
     coordinator.start_listener()
     try:
         await asyncio.wait_for(paused.wait(), 3)
+        stats = coordinator.listener_stats.export()
+        assert stats["fast_unchanged_responses"] == stats["follow_up_responses"] == 3
+        assert stats["cursor_stall_count"] == 1
+        assert stats["last_fallback_reason"] == "cursor_stalled"
+        assert stats["current_retry_delay_seconds"] == 60
+        assert connection.snapshot.call_count == 3
         assert reader.call_count == 4
         assert coordinator.update_interval == POLL
         assert coordinator.last_update_success
@@ -207,3 +222,62 @@ async def test_unload_discards_pending_read(hass):
     await hass.async_block_till_done()
     assert coordinator.data["devices"][12]["properties"]["value"] is False
     assert coordinator._listener_task is None
+
+@pytest.mark.parametrize(("data", "reason"), [
+    ({}, "cursor_missing"),
+    ({"last": True}, "cursor_invalid"),
+    ({"last": 4}, "cursor_reset"),
+    ({"last": 5, "events": [{}]}, "repeated_batch"),
+    ({"last": 5, "changes": [{}]}, "repeated_batch"),
+    ({"last": 6, "events": [{"type": "DeviceModifiedEvent"}]}, "inventory_changed"),
+    ({"last": 6, "changes": [{"id": 12, "batteryLevel": 70}]}, "grouped_battery"),
+    ({"last": 6, "changes": [{"id": 12, "unit": "new"}]}, "metadata_changed"),
+    ({"last": 6, "changes": None}, "malformed_batch"),
+    ({"success": False}, "rejected_response"),
+])
+def test_listener_reason(data, reason):
+    with pytest.raises(ProbeError) as caught:
+        _, updates = read_batch(lambda _: data, 5)
+        merge_states(snapshot(), updates)
+    assert caught.value.reason == reason
+
+
+@pytest.mark.asyncio
+async def test_listener_stats_backoff_and_privacy(hass, monkeypatch):
+    connection = Mock()
+    connection.snapshot.side_effect = snapshot
+    reader = Mock(side_effect=[
+        ProbeError("private", reason="private"), *[TimeoutError("private") for _ in range(5)],
+        {"last": 7}, {"last": 8}, TimeoutError("private"),
+    ])
+    connection.state_reader.return_value = reader
+    coordinator = FibaroCoordinator(hass, entry(), connection)
+    await coordinator.async_config_entry_first_refresh()
+    delays = []
+    done = asyncio.Event()
+
+    async def pause(seconds):
+        if seconds >= 60:
+            delays.append(seconds)
+            if len(delays) == 7:
+                done.set()
+                await asyncio.Event().wait()
+
+    monkeypatch.setattr("custom_components.fibaro_cloud.coordinator.asyncio",
+                        Mock(sleep=pause, gather=asyncio.gather))
+    coordinator.start_listener()
+    try:
+        await asyncio.wait_for(done.wait(), 3)
+        stats = coordinator.listener_stats
+        assert delays == [60, 120, 240, 480, 900, 900, 60]
+        assert stats.export()["listener_interruptions"] == {"unexpected": 1, "transport": 6}
+        assert stats.attributes()["fallback_reasons"] == {"transport": 1}
+        assert "private" not in str(stats.export())
+        before = stats.attributes()
+        stats.responses += 1
+        stats.fast_empty += 1
+        assert stats.attributes() == before
+        assert reader.call_count == 9
+        assert connection.snapshot.call_count == 3
+    finally:
+        await coordinator.async_shutdown()

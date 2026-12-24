@@ -20,11 +20,13 @@ async def async_get_config_entry_diagnostics(hass, entry):
     """Export only status/counts; new configuration keys are redacted by default."""
     coordinator = getattr(entry, "runtime_data", None)
     data = coordinator.data if coordinator and coordinator.data else {}
+    stats = getattr(coordinator, "listener_stats", None)
     return {
         "entry": {
             "data": async_redact_data(dict(entry.data), SENSITIVE_KEYS | set(entry.data)),
             "options": async_redact_data(dict(entry.options), SENSITIVE_KEYS | set(entry.options)),
         },
+        "listener": stats.export() if stats else None,
         "coordinator": {
             "last_update_success": coordinator.last_update_success if coordinator else None,
             "device_count": data.get("device_count"),

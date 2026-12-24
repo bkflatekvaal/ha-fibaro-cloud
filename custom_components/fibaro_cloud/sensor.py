@@ -54,6 +54,11 @@ class FibaroUpdateMethod(CoordinatorEntity, SensorEntity):
     def native_value(self):
         return self.coordinator.active_update_method
 
+    @property
+    def extra_state_attributes(self):
+        """Publish only stable diagnostics on existing coordinator updates."""
+        return self.coordinator.listener_stats.attributes()
+
 
 class FibaroDeviceCount(CoordinatorEntity, SensorEntity):
     _attr_has_entity_name = True

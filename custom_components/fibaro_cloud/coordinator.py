@@ -8,6 +8,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .cloud import AuthenticationError, ProbeError
+from .listener_stats import ListenerStats
 from .selection import selected_device_ids
 from .states import merge_states, read_batch
 
@@ -25,6 +26,15 @@ class FibaroCoordinator(DataUpdateCoordinator):
         self._cancel_confirmation = None
         self._listener_task = None
         self._snapshot_version = 0
+        self.listener_stats = ListenerStats()
+
+    def _async_refresh_finished(self):
+        """Observe the schedule HA is about to publish, including failed snapshots."""
+        super()._async_refresh_finished()
+        self.listener_stats.refresh_finished(
+            self.active_update_method if self.last_update_success else "unavailable",
+            self.last_exception,
+        )
 
     @property
     def active_update_method(self):
@@ -57,24 +67,29 @@ class FibaroCoordinator(DataUpdateCoordinator):
                     start = self.hass.loop.time()
                     new = await self._receive(reader, last)
                     elapsed = self.hass.loop.time() - start
+                    self.listener_stats.responses += 1
                     if new == last and elapsed < 1:
+                        self.listener_stats.fast_empty += 1
                         stalled += 1
                         if stalled >= 3:
-                            raise ProbeError("State cursor stalled.")
+                            raise ProbeError("State cursor stalled.", reason="cursor_stalled")
                     else:
                         stalled = 0
                         delay = 60
                     last = new
                     await asyncio.sleep(max(0, 1 - elapsed))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - isolate optional listener failures
                 # A rejected optional endpoint alone must never trigger reauth.
                 # Snapshot auth owns renewal. Do not log exception details.
-                _LOGGER.debug("State stream interrupted, falling back to snapshots")
+                reason = self.listener_stats.interrupted(exc, delay)
+                _LOGGER.debug("State listener interrupted (%s), retry delay %s s", reason, delay)
             if self.update_interval != POLL:
                 self.update_interval = POLL
                 if self.last_update_success:
                     await self.async_refresh()
+            self.listener_stats.retry_delay = delay
             await asyncio.sleep(delay)
+            self.listener_stats.retry_delay = 0
             delay = min(delay * 2, 900)
 
     async def _receive(self, reader, last):
@@ -102,6 +117,7 @@ class FibaroCoordinator(DataUpdateCoordinator):
             raise ConfigEntryAuthFailed('Cloud or hub credentials need verification') from None
         except ProbeError as exc:
             self.update_interval = POLL
+            self.listener_stats.snapshot_error(exc)
             raise UpdateFailed(str(exc)) from None
         finally:
             self._snapshot_version += 1
