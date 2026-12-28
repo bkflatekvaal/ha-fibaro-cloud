@@ -13,9 +13,8 @@ def _device_id(item):
     return value
 
 
-def read_batch(reader, last):
+def read_batch(data, last):
     """Parse in the executor. A cursor is only committed with a complete batch."""
-    data = reader(last)
     if not isinstance(data, dict) or data.get("error") or data.get("success") is False:
         raise ProbeError("Rejected state response.", reason="rejected_response")
     new = data.get("last")

@@ -113,10 +113,10 @@ async def test_actual_ha_services_control_and_confirm_reported_state(hass):
         coordinator = config.runtime_data
         # A cloud-originated event updates the same HA switch, without a command.
         snapshots = connection.snapshot.call_count
-        await coordinator._receive(lambda _: {"last": 2, "events": [{
-            "type": "DevicePropertyUpdatedEvent",
-            "data": {"id": 12, "property": "value", "newValue": False},
-        }]}, 1)
+        async def read(last):
+            return 2, {12: {"value": False}}
+
+        await coordinator._receive(read, 1)
         assert entity("switch", 12) == switch
         assert hass.states.get(switch).state == "off"
         assert connection.action.call_count == calls + 1

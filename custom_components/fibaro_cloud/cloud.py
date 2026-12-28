@@ -4,6 +4,7 @@ import base64
 import http.cookiejar
 import http.client
 import json
+from threading import Event
 
 from .capabilities import ACTIONS
 import urllib.error
@@ -42,7 +43,13 @@ def check_url(url: str) -> None:
 
 
 class RestrictedRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, stopped=None):
+        super().__init__()
+        self.stopped = stopped
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.stopped is not None and self.stopped.is_set():
+            raise ProbeError("Connection stopped.")
         check_url(newurl)
         # A proxy redirect must not carry hub credentials to another endpoint.
         if req.has_header("Authorization") or req.has_header("X-fibaro-auth"):
@@ -54,15 +61,18 @@ class RestrictedRedirect(urllib.request.HTTPRedirectHandler):
 
 class CloudClient:
     def __init__(self, timeout: float = 30):
+        self.stopped = Event()
         self.cookies = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(
-            RestrictedRedirect(), urllib.request.HTTPCookieProcessor(self.cookies)
+            RestrictedRedirect(self.stopped), urllib.request.HTTPCookieProcessor(self.cookies)
         )
         self.timeout = timeout
         self.session: dict = {}
 
     def request(self, url: str, *, data: bytes | None = None,
                 headers: dict | None = None, expect_json: bool = True, allow_empty: bool = False):
+        if self.stopped.is_set():
+            raise ProbeError("Connection stopped.")
         check_url(url)
         req = urllib.request.Request(url, data=data, headers=headers or {})
         try:
@@ -132,9 +142,13 @@ class CloudClient:
 
     def refresh_states(self, serial, last, *, basic_token):
         """Read a single bounded cursor, never a caller-provided path."""
+        return self._proxy(serial, self.refresh_path(last), basic_token=basic_token)
+
+    @staticmethod
+    def refresh_path(last):
         if type(last) is not int or not 0 <= last < 2**63:
             raise ProbeError("Invalid refresh cursor.")
-        return self._proxy(serial, f"/api/refreshStates?last={last}", basic_token=basic_token)
+        return f"/api/refreshStates?last={last}"
 
     def call_action(self, serial, device_id, action, args, *, basic_token=None):
         """Send exactly one device action. Never retry an ambiguous write."""
@@ -152,7 +166,7 @@ class CloudClient:
             raise ProbeError("Hub rejected the device action.")
         return result
 
-    def _proxy(self, serial, path, *, basic_token=None, body=None):
+    def proxy_request(self, serial, path, basic_token):
         if not self.session:
             raise ProbeError("No cloud session.")
         query = urllib.parse.urlencode({"user": self.session["user"], "hc": serial,
@@ -160,11 +174,15 @@ class CloudClient:
         headers = {"Accept": "application/json", "X-Fibaro-Version": "2", "Accept-Language": "en"}
         if basic_token:
             headers["Authorization"] = "Basic " + basic_token
+        return HOME + "/newProxyLite?" + query, headers
+
+    def _proxy(self, serial, path, *, basic_token=None, body=None):
+        url, headers = self.proxy_request(serial, path, basic_token)
         if body is not None:
             headers["Content-Type"] = "application/json"
-            return self.request(HOME + "/newProxyLite?" + query, headers=headers,
+            return self.request(url, headers=headers,
                                 data=body, allow_empty=True)
-        return self.request(HOME + "/newProxyLite?" + query, headers=headers)
+        return self.request(url, headers=headers)
 
 
 

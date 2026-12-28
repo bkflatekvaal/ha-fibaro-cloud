@@ -1,18 +1,16 @@
 """Cursor, projection, concurrency and HA listener lifecycle."""
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from threading import Event
-from unittest.mock import Mock, patch
+from contextlib import asynccontextmanager
+from unittest.mock import Mock
 
 import pytest
 
-from custom_components.fibaro_cloud.cloud import AuthenticationError, CloudClient, ProbeError
+from custom_components.fibaro_cloud.cloud import AuthenticationError, ProbeError
 from custom_components.fibaro_cloud.coordinator import FibaroCoordinator, POLL, RESYNC
-from custom_components.fibaro_cloud.runtime import CloudConnection
 from custom_components.fibaro_cloud.states import merge_states, read_batch
 from custom_components.fibaro_cloud.sensor import FibaroUpdateMethod
 from test_controls import raw_devices, snapshot
-from test_ha import CONFIG, entry, hass
+from test_ha import entry, hass
 
 
 @pytest.mark.parametrize("data", [
@@ -24,7 +22,7 @@ from test_ha import CONFIG, entry, hass
 ])
 def test_bad_stream(data):
     with pytest.raises(ProbeError):
-        read_batch(lambda last: data, 5)
+        read_batch(data, 5)
 
 
 def test_merge():
@@ -39,7 +37,7 @@ def test_merge():
         {"type": "DevicePropertyUpdatedEvent", "data": {"id": 15, "property": "value", "newValue": 0}},
         {"type": "DeviceActionRanEvent", "data": {"id": 13, "value": 1}},
     ]}
-    last, updates = read_batch(lambda _: data, 5)
+    last, updates = read_batch(data, 5)
     new = merge_states(old, updates)
     devices = new["devices"]
     assert last == 7 and devices.keys() == old["devices"].keys()
@@ -54,28 +52,14 @@ def test_merge():
     assert merge_states(new, updates) is new
 
 
-def test_blocked_reader_does_not_hold_command_lock():
-    api = Mock(session={"user": "dummy", "tempKey": "dummy"}, cookies=[])
-    api.read_api.side_effect = [{"serialNumber": "TEST"}, raw_devices()]
-    connection = CloudConnection(CONFIG, api)
-    connection.snapshot()
-    started, release = Event(), Event()
+def fake_reader(monkeypatch, reader):
+    @asynccontextmanager
+    async def open_reader(hass, connection):
+        async def read(last):
+            return read_batch(reader(last), last)
+        yield read
 
-    def hold(client, serial, last, *, basic_token):
-        assert client.session == api.session and client.session is not api.session
-        assert client.timeout == 45 and serial == "TEST"
-        started.set()
-        release.wait(5)
-
-    with patch.object(CloudClient, "refresh_states", hold), ThreadPoolExecutor(2) as pool:
-        future = pool.submit(connection.state_reader(), 7)
-        try:
-            assert started.wait(2)
-            pool.submit(connection.action, 12, "turnOn", []).result(timeout=2)
-            api.call_action.assert_called_once()
-        finally:
-            release.set()
-        future.result()
+    monkeypatch.setattr("custom_components.fibaro_cloud.coordinator.state_reader", open_reader)
 
 
 @pytest.mark.asyncio
@@ -84,7 +68,7 @@ async def test_listener_fallback_recovery_and_unload(hass, monkeypatch, caplog):
     connection.snapshot.side_effect = snapshot
     reader = Mock(side_effect=[{"last": 7}, AuthenticationError("private"),
                                {"last": 9}, {"last": 10, "changes": [{"id": 12, "value": True}]}])
-    connection.state_reader.return_value = reader
+    fake_reader(monkeypatch, reader)
     coordinator = FibaroCoordinator(hass, entry(), connection)
     await coordinator.async_config_entry_first_refresh()
     sensor = FibaroUpdateMethod(coordinator, coordinator.entry)
@@ -144,12 +128,12 @@ async def test_snapshot_wins_over_overlapping_delta(hass):
     connection.snapshot.side_effect = snapshot
     coordinator = FibaroCoordinator(hass, entry(), connection)
     await coordinator.async_config_entry_first_refresh()
-    started, release = asyncio.Event(), Event()
+    started, release = asyncio.Event(), asyncio.Event()
 
-    def read(last):
-        hass.loop.call_soon_threadsafe(started.set)
-        release.wait(5)
-        return {"last": 8, "changes": [{"id": 12, "value": True}]}
+    async def read(last):
+        started.set()
+        await release.wait()
+        return 8, {12: {"value": True}}
 
     task = asyncio.create_task(coordinator._receive(read, 7))
     try:
@@ -169,7 +153,7 @@ async def test_stalled_reads_return_to_polling(hass, monkeypatch):
     connection = Mock()
     connection.snapshot.side_effect = snapshot
     reader = Mock(return_value={"last": 7})
-    connection.state_reader.return_value = reader
+    fake_reader(monkeypatch, reader)
     coordinator = FibaroCoordinator(hass, entry(), connection)
     await coordinator.async_config_entry_first_refresh()
     paused = asyncio.Event()
@@ -195,22 +179,28 @@ async def test_stalled_reads_return_to_polling(hass, monkeypatch):
         assert coordinator.last_update_success
     finally:
         await coordinator.async_shutdown()
+    assert coordinator.listener_stats.retry_delay == 0
+    assert reader.call_count == 4
 
 
 @pytest.mark.asyncio
-async def test_unload_discards_pending_read(hass):
+async def test_unload_discards_pending_read(hass, monkeypatch):
     connection = Mock()
     connection.snapshot.side_effect = snapshot
-    started, release = asyncio.Event(), Event()
+    started, release = asyncio.Event(), asyncio.Event()
 
-    def read(last):
+    async def read(last):
         if last == 0:
-            return {"last": 7}
-        hass.loop.call_soon_threadsafe(started.set)
-        release.wait(5)
-        return {"last": 8, "changes": [{"id": 12, "value": True}]}
+            return 7, {}
+        started.set()
+        await release.wait()
+        return 8, {12: {"value": True}}
 
-    connection.state_reader.return_value = read
+    @asynccontextmanager
+    async def open_reader(hass, connection):
+        yield read
+
+    monkeypatch.setattr("custom_components.fibaro_cloud.coordinator.state_reader", open_reader)
     coordinator = FibaroCoordinator(hass, entry(), connection)
     await coordinator.async_config_entry_first_refresh()
     coordinator.start_listener()
@@ -237,7 +227,7 @@ async def test_unload_discards_pending_read(hass):
 ])
 def test_listener_reason(data, reason):
     with pytest.raises(ProbeError) as caught:
-        _, updates = read_batch(lambda _: data, 5)
+        _, updates = read_batch(data, 5)
         merge_states(snapshot(), updates)
     assert caught.value.reason == reason
 
@@ -250,7 +240,7 @@ async def test_listener_stats_backoff_and_privacy(hass, monkeypatch):
         ProbeError("private", reason="private"), *[TimeoutError("private") for _ in range(5)],
         {"last": 7}, {"last": 8}, TimeoutError("private"),
     ])
-    connection.state_reader.return_value = reader
+    fake_reader(monkeypatch, reader)
     coordinator = FibaroCoordinator(hass, entry(), connection)
     await coordinator.async_config_entry_first_refresh()
     delays = []

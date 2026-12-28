@@ -1,6 +1,5 @@
 """Synchronous auth lifecycle; callable from HA's executor or standalone tests."""
 from copy import copy
-from functools import partial
 from threading import RLock
 from time import monotonic
 
@@ -20,7 +19,11 @@ class CloudConnection:
         self._login_retry_at = 0.0
         self._token = basic_auth(config[HUB_USERNAME], config[HUB_PASSWORD])
 
-    def state_reader(self):
+    def stop(self):
+        """Prevent queued operations from issuing further HTTP requests."""
+        self._client.stopped.set()
+
+    def listener_credentials(self):
         """Isolate long reads from the command lock and mutable cookie jar."""
         client = CloudClient(timeout=45)
         with self._lock:
@@ -29,7 +32,7 @@ class CloudConnection:
             client.session = self._client.session.copy()
             for cookie in self._client.cookies:
                 client.cookies.set_cookie(copy(cookie))
-        return partial(client.refresh_states, self._config[HUB_SERIAL], basic_token=self._token)
+        return client, self._config[HUB_SERIAL], self._token
 
     def snapshot(self):
         with self._lock:

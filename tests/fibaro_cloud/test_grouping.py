@@ -115,7 +115,7 @@ async def test_channels_keep_names_unique_ids_and_shared_device(hass):
     assert air.unique_id == 'TEST_35_value'
     assert sea.unique_id == 'TEST_36_value'
     assert air.device_info == sea.device_info
-    assert air.device_info['via_device_id'] == 'hub_uuid'
+    assert air.device_info.via_device_id == 'hub_uuid'
     assert air.name == 'Air Temperature'
     assert sea.name == 'Sea Temperature'
     await coordinator.async_shutdown()
