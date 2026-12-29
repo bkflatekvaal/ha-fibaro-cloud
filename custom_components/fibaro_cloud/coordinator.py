@@ -43,6 +43,12 @@ class FibaroCoordinator(DataUpdateCoordinator):
         if not self.stopping:
             super()._schedule_refresh()
 
+    async def _async_refresh(self, *args, **kwargs):
+        """Observe only HA's scheduled live resyncs, excluding command refreshes."""
+        if kwargs.get("scheduled") and self.update_interval == RESYNC and not self.stopping:
+            self.listener_stats.resync_started()
+        await super()._async_refresh(*args, **kwargs)
+
     @callback
     def async_update_listeners(self):
         if not self.stopping:
@@ -80,10 +86,11 @@ class FibaroCoordinator(DataUpdateCoordinator):
                 await asyncio.sleep(60)
                 continue
             try:
+                self.listener_stats.connecting()
                 async with state_reader(self.hass, self.connection) as reader:
                     if self.stopping:
                         return
-                    last, _ = await reader(0)
+                    last, _ = await self.listener_stats.observe_read(reader, 0)
                     if self.stopping:
                         return
                     # Close the gap between the first snapshot and cursor acquisition.
@@ -127,7 +134,7 @@ class FibaroCoordinator(DataUpdateCoordinator):
 
     async def _receive(self, reader, last):
         version = self._snapshot_version
-        new, updates = await reader(last)
+        new, updates = await self.listener_stats.observe_read(reader, last)
         if self.stopping or not self.last_update_success or not updates:
             return new
         if version != self._snapshot_version or version % 2:

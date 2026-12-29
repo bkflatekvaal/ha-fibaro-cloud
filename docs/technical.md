@@ -60,3 +60,13 @@ For a seven-day observation, keep the **Update method** history for each hub and
 - The diagnostics download includes all listener interruptions by reason (including unsuccessful connection attempts), the current retry sleep, full refresh attempts and completed follow-up reads including fast unchanged responses. Those rapidly changing values stay off the sensor. Debug messages use fixed categories and retry delays only.
 
 Compare direct transition counts with Recorder for the same hub and session. Use Recorder for time spent in each mode. Neither the counters nor live status measure end-to-end delivery latency.
+
+## Listener interruption timeline (0.2.2b3)
+
+Download diagnostics for each hub before reloading or restarting. The new fields are in the `listener` section only. The Update method entity and its Recorder attributes are unchanged. No diagnostic requests are sent.
+
+- `recent_interruptions` keeps the last 128 listener interruptions per entry in memory, oldest first. This includes failed connection attempts. Counters cover the entire session even when old events roll off. A reload or restart resets both.
+- `last_transport_error_type`, `last_transport_error_at` and `transport_error_types` describe listener transport failures using fixed exception categories. A socket timeout or server disconnect describes what the client observed and cannot identify the responsible network or service. `http_stage` distinguishes connection or response headers from body reads.
+- Times are UTC. `last_listener_started_at` starts at credential preparation. Listener age measures the attempt, independent of TCP connection reuse. `last_successful_response_at` marks the most recent validated batch, including empty replies. `last_resync_at` marks the start of a scheduled full refresh in live mode, excluding command and reconnect snapshots.
+- Each event preserves the request start, interruption, direct fallback and first subsequent live recovery when observed. Failed attempts during the same outage can share a recovery time. A missing fallback time means no direct transition was observed. Compare the interruption time with the last resync and the reported fallback time.
+- Durations use a monotonic clock. `last_failed_request_duration_ms` covers the last failed read through validation. Events detected after a valid response, such as three fast unchanged cursors, have no failed read duration. The retry delay records the selected wait. Cancelled reads during shutdown do not count as failures.

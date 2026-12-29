@@ -23,7 +23,42 @@ def _parse(payload, last):
     return read_batch(data, last)
 
 
+class ListenerTransportError(ProbeError):
+    """Retain only a fixed category and the stage of the failed request."""
+
+    def __init__(self, exc, *, reading_body):
+        super().__init__("State connection failed or timed out.", reason="transport")
+        self.error_type = transport_type(exc)
+        self.stage = "body" if reading_body else "connect_or_headers"
+
+
+def transport_type(exc):
+    """Prefer specific aiohttp types over their generic OSError bases."""
+    for cls in (
+        aiohttp.ConnectionTimeoutError,
+        aiohttp.SocketTimeoutError,
+        aiohttp.ServerTimeoutError,
+        TimeoutError,
+        aiohttp.ClientConnectorDNSError,
+        aiohttp.ClientConnectorCertificateError,
+        aiohttp.ClientConnectorSSLError,
+        aiohttp.ClientSSLError,
+        aiohttp.ClientConnectorError,
+        aiohttp.ServerDisconnectedError,
+        aiohttp.ClientPayloadError,
+        ConnectionResetError,
+        aiohttp.ClientOSError,
+        aiohttp.ClientConnectionError,
+        aiohttp.ClientError,
+        OSError,
+    ):
+        if isinstance(exc, cls):
+            return cls.__name__
+    return "other"
+
+
 async def _read(session, url, headers):
+    reading_body = False
     try:
         async with session.get(
             URL(url, encoded=True), headers=headers, allow_redirects=False
@@ -39,16 +74,15 @@ async def _read(session, url, headers):
                 raise AuthenticationError("Access rejected.")
             if status >= 400:
                 raise ProbeError("State request rejected.", reason="http_error")
+            reading_body = True
             payload = bytearray()
             async for chunk in response.content.iter_chunked(65536):
                 if len(payload) + len(chunk) > 8_000_000:
                     raise ProbeError("Response exceeds size limit.")
                 payload.extend(chunk)
             return payload
-    except (aiohttp.ClientError, OSError):
-        raise ProbeError(
-            "State connection failed or timed out.", reason="transport"
-        ) from None
+    except (aiohttp.ClientError, OSError) as exc:
+        raise ListenerTransportError(exc, reading_body=reading_body) from None
 
 
 @asynccontextmanager
