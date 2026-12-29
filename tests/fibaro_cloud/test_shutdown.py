@@ -1,6 +1,7 @@
 """Exercise real TCP cancellation with a loopback-only Fibaro stand-in."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from threading import Event
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -260,3 +261,56 @@ async def test_listener_cookie_scope_and_session_cleanup(hass, monkeypatch):  # 
             await reader(True)
         read.assert_awaited_once()
     assert session.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [False, RuntimeError("platform failed")])
+async def test_failed_unload_preserves_listener(hass, monkeypatch, failure):  # noqa: F811
+    """A failed platform unload must leave the existing coordinator usable."""
+    loader.async_setup(hass)
+    assert await async_load_base_functionality(hass)
+    config = entry()
+    config._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)
+    hass.config_entries._entries[config.entry_id] = config
+    pending = asyncio.Event()
+
+    @asynccontextmanager
+    async def open_reader(hass, connection):
+        async def read(last):
+            if last:
+                pending.set()
+                await asyncio.Event().wait()
+            return 7, {}
+
+        yield read
+
+    monkeypatch.setattr(
+        "custom_components.fibaro_cloud.coordinator.state_reader", open_reader
+    )
+    connection = Mock()
+    connection.snapshot.side_effect = snapshot
+    with patch(
+        "custom_components.fibaro_cloud.runtime.CloudConnection",
+        return_value=connection,
+    ):
+        assert await async_setup_component(hass, "fibaro_cloud", {})
+    await asyncio.wait_for(pending.wait(), 3)
+    coordinator = config.runtime_data
+    task = coordinator._listener_task
+    try:
+        with patch.object(
+            type(hass.config_entries),
+            "async_unload_platforms",
+            new=AsyncMock(side_effect=[failure]),
+        ):
+            assert not await hass.config_entries.async_unload(config.entry_id)
+        assert config.state is ConfigEntryState.FAILED_UNLOAD
+        assert config.runtime_data is coordinator
+        connection.stop.assert_not_called()
+        assert coordinator._listener_task is task and not task.done()
+        calls = connection.snapshot.call_count
+        await coordinator.async_refresh()
+        assert connection.snapshot.call_count == calls + 1
+    finally:
+        await coordinator.async_shutdown()
+    assert task.cancelled()
