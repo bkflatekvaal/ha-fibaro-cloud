@@ -2,6 +2,7 @@
 import asyncio
 from datetime import timedelta
 import logging
+from time import monotonic
 
 from homeassistant.core import HassJob, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
@@ -9,13 +10,16 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .cloud import AuthenticationError, ProbeError
-from .listener import state_reader
+from .listener import ListenerTransportError, state_reader
 from .listener_stats import ListenerStats
 from .selection import selected_device_ids
 from .states import merge_states
 
 POLL = timedelta(seconds=60)
 RESYNC = timedelta(minutes=15)
+FAST_RETRY = 5
+FAST_COOLDOWN = 300
+IDLE_LIMIT = POLL.total_seconds() / 2
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -79,14 +83,24 @@ class FibaroCoordinator(DataUpdateCoordinator):
 
     async def _listen(self):
         delay = 60
+        fast_pending = False
+        fast_allowed_at = 0
+        stats = self.listener_stats
         while not self.stopping:
             if not self.last_update_success:
+                fast_pending = False
                 if isinstance(self.last_exception, ConfigEntryAuthFailed):
                     return
                 await asyncio.sleep(60)
                 continue
+            fast_attempt = fast_pending
+            fast_pending = False
+            if fast_attempt:
+                stats.fast_reconnect_attempts += 1
+                fast_allowed_at = monotonic() + FAST_COOLDOWN
+            healthy = False
             try:
-                self.listener_stats.connecting()
+                stats.connecting()
                 async with state_reader(self.hass, self.connection) as reader:
                     if self.stopping:
                         return
@@ -96,41 +110,77 @@ class FibaroCoordinator(DataUpdateCoordinator):
                     # Close the gap between the first snapshot and cursor acquisition.
                     self.update_interval = RESYNC
                     await self.async_refresh()
-                    stalled = 0
-                    while not self.stopping and self.last_update_success and self.update_interval == RESYNC:
-                        start = self.hass.loop.time()
-                        new = await self._receive(reader, last)
-                        elapsed = self.hass.loop.time() - start
-                        self.listener_stats.responses += 1
-                        if new == last and elapsed < 1:
-                            self.listener_stats.fast_empty += 1
-                            stalled += 1
-                            if stalled >= 3:
-                                raise ProbeError("State cursor stalled.", reason="cursor_stalled")
+                    if fast_attempt:
+                        if self.last_update_success and self.update_interval == RESYNC:
+                            stats.fast_reconnect_successes += 1
                         else:
-                            stalled = 0
+                            stats.fast_reconnect_failures += 1
+                        fast_attempt = False
+                    fast_empty = 0
+                    idle_since = 0
+                    interval = 1
+                    while not self.stopping and self.last_update_success and self.update_interval == RESYNC:
+                        start = monotonic()
+                        new = await self._receive(reader, last)
+                        elapsed = monotonic() - start
+                        stats.responses += 1
+                        # read_batch rejects repeated cursors with any content.
+                        if new == last and elapsed < 1:
+                            stats.fast_empty += 1
+                            fast_empty += 1
+                            if fast_empty == 1:
+                                idle_since = start
+                            if fast_empty >= 3:
+                                if fast_empty == 3:
+                                    stats.cursor_stalls_avoided += 1
+                                if start + elapsed - idle_since >= POLL.total_seconds():
+                                    raise ProbeError("State cursor stalled.", reason="cursor_stalled")
+                                interval = min(interval * 2, IDLE_LIMIT)
+                                stats.adaptive_idle_count += 1
+                        else:
+                            fast_empty = 0
+                            interval = 1
+                            healthy = True
                             delay = 60
                         last = new
-                        await asyncio.sleep(max(0, 1 - elapsed))
+                        await asyncio.sleep(max(0, interval - elapsed))
             except Exception as exc:  # noqa: BLE001 - isolate optional listener failures
                 if self.stopping:
                     return
                 # A rejected optional endpoint alone must never trigger reauth.
                 # Snapshot auth owns renewal. Do not log exception details.
-                reason = self.listener_stats.interrupted(exc, delay)
-                _LOGGER.debug("State listener interrupted (%s), retry delay %s s", reason, delay)
+                if fast_attempt:
+                    stats.fast_reconnect_failures += 1
+                fast_pending = (
+                    healthy
+                    and self.last_update_success
+                    and self.update_interval == RESYNC
+                    and isinstance(exc, ListenerTransportError)
+                    and exc.error_type == "SocketTimeoutError"
+                    and monotonic() >= fast_allowed_at
+                )
+                reason = stats.interrupted(exc, FAST_RETRY if fast_pending else delay)
+                _LOGGER.debug("State listener interrupted (%s)", reason)
             if self.stopping:
                 return
             if self.update_interval != POLL:
                 self.update_interval = POLL
                 if self.last_update_success:
                     await self.async_refresh()
-            self.listener_stats.retry_delay = delay
+            if self.stopping:
+                return
+            if fast_pending and not self.last_update_success:
+                fast_pending = False
+                stats.revise_retry(delay)
+            wait = FAST_RETRY if fast_pending else delay
+            _LOGGER.debug("State listener retry in %s s", wait)
+            stats.retry_delay = wait
             try:
-                await asyncio.sleep(delay)
+                await asyncio.sleep(wait)
             finally:
-                self.listener_stats.retry_delay = 0
-            delay = min(delay * 2, 900)
+                stats.retry_delay = 0
+            if not fast_pending:
+                delay = min(delay * 2, 900)
 
     async def _receive(self, reader, last):
         version = self._snapshot_version

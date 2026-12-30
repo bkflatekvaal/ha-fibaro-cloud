@@ -157,8 +157,11 @@ async def test_stalled_reads_return_to_polling(hass, monkeypatch):
     coordinator = FibaroCoordinator(hass, entry(), connection)
     await coordinator.async_config_entry_first_refresh()
     paused = asyncio.Event()
+    waits = []
+    monkeypatch.setattr("custom_components.fibaro_cloud.coordinator.monotonic", lambda: sum(waits))
 
     async def pause(seconds):
+        waits.append(seconds)
         if seconds >= 60:
             paused.set()
             await asyncio.Event().wait()
@@ -169,18 +172,21 @@ async def test_stalled_reads_return_to_polling(hass, monkeypatch):
     try:
         await asyncio.wait_for(paused.wait(), 3)
         stats = coordinator.listener_stats.export()
-        assert stats["fast_unchanged_responses"] == stats["follow_up_responses"] == 3
+        assert stats["fast_unchanged_responses"] == stats["follow_up_responses"] == 8
+        assert waits == [1, 1, 2, 4, 8, 16, 30, 60]
+        assert stats["cursor_stalls_avoided"] == 1
+        assert stats["adaptive_idle_count"] == 5
         assert stats["cursor_stall_count"] == 1
         assert stats["last_fallback_reason"] == "cursor_stalled"
         assert stats["current_retry_delay_seconds"] == 60
         assert connection.snapshot.call_count == 3
-        assert reader.call_count == 4
+        assert reader.call_count == 9
         assert coordinator.update_interval == POLL
         assert coordinator.last_update_success
     finally:
         await coordinator.async_shutdown()
     assert coordinator.listener_stats.retry_delay == 0
-    assert reader.call_count == 4
+    assert reader.call_count == 9
 
 
 @pytest.mark.asyncio

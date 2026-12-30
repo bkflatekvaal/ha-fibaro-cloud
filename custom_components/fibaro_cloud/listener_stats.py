@@ -40,6 +40,11 @@ class ListenerStats:
         self.started = _now()
         self.responses = 0
         self.fast_empty = 0
+        self.adaptive_idle_count = 0
+        self.cursor_stalls_avoided = 0
+        self.fast_reconnect_attempts = 0
+        self.fast_reconnect_successes = 0
+        self.fast_reconnect_failures = 0
         self.retry_delay = 0
         self.snapshots = 0
         self.snapshot_failures = 0
@@ -147,6 +152,11 @@ class ListenerStats:
             self._pending = reason
         return reason
 
+    def revise_retry(self, delay):
+        """The immediate fallback snapshot ruled out an early retry."""
+        self.last_delay = delay
+        self.history[-1]["retry_delay_seconds"] = delay
+
     def refresh_finished(self, state, error):
         """Count only live -> fallback_polling transitions visible to HA."""
         self.snapshots += 1
@@ -201,6 +211,11 @@ class ListenerStats:
             "last_listener_started_at": self.listener_started,
             "last_resync_at": self.last_resync,
             "recent_interruptions": [event.copy() for event in self.history],
+            "adaptive_idle_count": self.adaptive_idle_count,
+            "cursor_stalls_avoided": self.cursor_stalls_avoided,
+            "fast_reconnect_attempts": self.fast_reconnect_attempts,
+            "fast_reconnect_successes": self.fast_reconnect_successes,
+            "fast_reconnect_failures": self.fast_reconnect_failures,
             "follow_up_responses": self.responses,
             "fast_unchanged_responses": self.fast_empty,
             "coordinator_snapshots": self.snapshots,
